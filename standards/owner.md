@@ -10,22 +10,23 @@ may tighten the core. They do not loosen it.
 
 ## Scope
 
-| Repository                     | Visibility        | Kind                 | Notes                                                                                                                                                          |
-| ------------------------------ | ----------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.github`                      | public            | standards            | This repository. Standards, shared hook configuration and defaults; no runtime code or homelab data.                                                           |
-| `homelab-services`             | private           | service catalog      | Compose projects, edge routing, adoption and status records.                                                                                                   |
-| `agent-tooling`                | private           | tooling              | Model hub and driver configuration; home of the canonical hook and recipe implementations that every repository copies.                                        |
-| `shamiko-ubuntu-server`        | private           | machine (server)     | Ubuntu server, NVIDIA GPU, media stack, off-site backup; planned consumer of `server-ubuntu-baseline` (H13).                                                   |
-| `ryouko-cachyos-laptop`        | private           | machine (laptop)     | CachyOS with KDE Plasma, hybrid graphics.                                                                                                                      |
-| `ugallu-cachyos-desktop`       | private           | machine (desktop)    | Windows 11 to CachyOS + KDE Plasma migration; adopting `workstation-cachyos-baseline` (H13).                                                                   |
-| `workstation-cachyos-baseline` | private           | tooling              | Shared CachyOS + KDE Plasma procedures, templates and recipes vendored into CachyOS machine repositories (H13).                                                |
-| `server-ubuntu-baseline`       | private           | tooling (planned)    | Shared Ubuntu server host procedures, templates and recipes, vendored into Ubuntu server machine repositories (H13). **Planned; not yet created.**             |
-| `lilith-haos-pi5`              | private           | machine (appliance)  | Home Assistant OS on a Raspberry Pi 5; an Ubuntu Server 26.04 rebuild is planned, after which it becomes a planned consumer of `server-ubuntu-baseline` (H13). |
-| `parents-windows-pc`           | private           | machine (desktop)    | Remotely administered Windows 10 PC at a relative's home. Named per H5's administered-for-someone-else form.                                                   |
-| `.github-private`              | private           | organization profile | Members-only profile. GitHub reserved name; not an H5 violation.                                                                                               |
-| `machine-inventory`            | public            | inventory tooling    | Moved from another owner. Public exception under H3.                                                                                                           |
-| `hermes-agent`                 | public            | service and tooling  | Moved from another owner, renamed from `openclaw-homelab`. Public exception under H3.                                                                          |
-| `homelab-config`               | private, archived | retired              | Superseded by `homelab-services` on 2026-10-29. No local clone.                                                                                                |
+| Repository                     | Visibility        | Kind                 | Notes                                                                                                                                                                                         |
+| ------------------------------ | ----------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github`                      | public            | standards            | This repository. Standards, shared hook configuration and defaults; no runtime code or homelab data.                                                                                          |
+| `homelab-services`             | private           | service catalog      | Compose projects, edge routing, adoption and status records.                                                                                                                                  |
+| `agent-tooling`                | private           | tooling              | Model hub and driver configuration; home of the canonical hook and recipe implementations that every repository copies.                                                                       |
+| `shamiko-ubuntu-server`        | private           | machine (server)     | Ubuntu server, NVIDIA GPU, media stack, off-site backup; planned consumer of `server-ubuntu-baseline` (H13).                                                                                  |
+| `ryouko-cachyos-laptop`        | private           | machine (laptop)     | CachyOS with KDE Plasma, hybrid graphics.                                                                                                                                                     |
+| `ugallu-cachyos-desktop`       | private           | machine (desktop)    | Windows 11 to CachyOS + KDE Plasma migration; adopting `workstation-cachyos-baseline` (H13).                                                                                                  |
+| `workstation-cachyos-baseline` | private           | tooling              | Shared CachyOS + KDE Plasma procedures, templates and recipes vendored into CachyOS machine repositories (H13).                                                                               |
+| `server-ubuntu-baseline`       | private           | tooling (scaffold)   | Shared Ubuntu server host procedures, templates and recipes, vendored into Ubuntu server machine repositories (H13). Created 2026-11-29; no layer procedure and no `baseline-vN` release yet. |
+| `machine-template`             | private, template | machine template     | Skeleton a machine repository is created from: recipes, hooks, workflows and checks. It carries no procedures; each machine vendors the baseline for its class (H13).                         |
+| `lilith-haos-pi5`              | private           | machine (appliance)  | Home Assistant OS on a Raspberry Pi 5; an Ubuntu Server 26.04 rebuild is planned, after which it becomes a planned consumer of `server-ubuntu-baseline` (H13).                                |
+| `parents-windows-pc`           | private           | machine (desktop)    | Remotely administered Windows 10 PC at a relative's home. Named per H5's administered-for-someone-else form.                                                                                  |
+| `.github-private`              | private           | organization profile | Members-only profile. GitHub reserved name; not an H5 violation.                                                                                                                              |
+| `machine-inventory`            | public            | inventory tooling    | Moved from another owner. Public exception under H3.                                                                                                                                          |
+| `hermes-agent`                 | public            | service and tooling  | Moved from another owner, renamed from `openclaw-homelab`. Public exception under H3.                                                                                                         |
+| `homelab-config`               | private, archived | retired              | Superseded by `homelab-services` on 2026-10-29. No local clone.                                                                                                                               |
 
 Every repository not in this table is out of scope until it is added here.
 
@@ -422,10 +423,15 @@ the verification run, and any rollback. No AI attribution, no `Generated with`, 
 Two repositories carry the procedures, templates and `just` recipes that machines of one class
 share. They follow the same consumer contract; the class and the scope differ.
 
-| Repository                     | Class                        | Status                           | Consumers                                           |
-| ------------------------------ | ---------------------------- | -------------------------------- | --------------------------------------------------- |
-| `workstation-cachyos-baseline` | CachyOS + KDE Plasma desktop | exists; releases `baseline-v<N>` | `ryouko-cachyos-laptop`, `ugallu-cachyos-desktop`   |
-| `server-ubuntu-baseline`       | Ubuntu 26.04 server host     | **planned; not yet created**     | `shamiko-ubuntu-server`, the future Ubuntu `lilith` |
+| Repository                     | Class                        | Status                               | Consumers                                           |
+| ------------------------------ | ---------------------------- | ------------------------------------ | --------------------------------------------------- |
+| `workstation-cachyos-baseline` | CachyOS + KDE Plasma desktop | exists; releases `baseline-v<N>`     | `ryouko-cachyos-laptop`, `ugallu-cachyos-desktop`   |
+| `server-ubuntu-baseline`       | Ubuntu 26.04 server host     | exists as a scaffold; no release yet | `shamiko-ubuntu-server`, the future Ubuntu `lilith` |
+
+A machine repository is created from the `machine-template` repository and then vendors the baseline
+for its class. The template is skeleton only: recipes, hooks, workflows and checks, no procedure. A
+machine that consumes a baseline keeps its own `AGENTS.md`, `docs/status.md`, hardware notes,
+evidence and deviations, and it decides its own approvals.
 
 A machine repository vendors the baseline for its class; it never references it at run time. The
 consumer contract in detail is
