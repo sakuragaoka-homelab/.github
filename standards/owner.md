@@ -56,7 +56,25 @@ C2.1 is enforced by three layers. None of them is allowed to be the only one.
    every pushed commit belongs to a merged pull request, and fails plus files or updates one
    issue labelled `direct-push` when one does not.
 3. **`.github/workflows/pr-automerge.yml`** merges a labelled pull request only when every other
-   check on the exact head commit has passed. It never merges a `major-update` pull request.
+   check on the exact head commit has passed. It never merges a `major-update` pull request. Two
+   details are part of the contract, because the shared runner is not GitHub-hosted.
+
+   The runner's `gh` may be older than the workflow's shell expects, so paginate with
+   `gh api --paginate` and slurp the pages with `jq -s`. `gh api --slurp` fails there with
+   `unknown flag: --slurp`, which leaves every Dependabot pull request unmerged.
+
+   The workflow takes both a `workflow_run` and a `pull_request_target` event, so it must collapse
+   its own duplicates rather than queue one job per trigger:
+
+   ```yaml
+   concurrency:
+     group: pr-automerge-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }}
+     cancel-in-progress: true
+   ```
+
+   The group is the pull request number, or the branch for a push-triggered run, so a newer trigger
+   cancels the older pending job. Without it, one push queues two or three runs and refills the
+   shared runner.
 
 The local hook is advisory: `--no-verify` and a different Git client bypass it. That is why the
 guard exists. The guard is post-hoc: it cannot prevent the push, only record it.
