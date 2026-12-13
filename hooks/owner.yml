@@ -1,5 +1,5 @@
 # hooks/owner.yml — sakuragaoka-homelab owner hook jobs. Loaded with hooks/core.yml via remotes.
-# Every job calls a `just` recipe from standards/owner.md. Repository jobs
+# Every job calls a `just` recipe from standards/owner.md in .github-private. Repository jobs
 # never reuse an `owner-*` name.
 pre-commit:
   jobs:
