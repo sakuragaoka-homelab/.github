@@ -2,5 +2,6 @@
 # organization uses the same versions. See standards/owner.md H8.
 
 [tools]
+node = "22.24.0"
 just = "1.59.0"
 bun = "1.4.5"
