@@ -5,7 +5,8 @@ rules every homelab, machine and tooling repository follows. It contains documen
 
 - [standards/core.md](standards/core.md) is byte-identical in the five owner `.github`
   repositories. Never edit it here alone.
-- [standards/owner.md](standards/owner.md) adds this owner's rules and profile choices.
+- `standards/owner.md` adds this owner's rules and profile choices. It describes the private
+  machines, so it lives in `sakuragaoka-homelab/.github-private` and is not part of this repository.
 - [scripts/core-drift.ts](scripts/core-drift.ts) is also a verbatim copy.
 
 ## Commands
@@ -29,7 +30,7 @@ rules every homelab, machine and tooling repository follows. It contains documen
 ## Auditing
 
 `just fleet-audit` checks every `sakuragaoka-homelab` repository against `standards/core.md` and
-`standards/owner.md` and exits 1 on a gap. `just fleet-audit --timing` adds the C5.1 median pull
+this owner's standard in `.github-private` and exits 1 on a gap. `just fleet-audit --timing` adds the C5.1 median pull
 request CI wall time; `--owner <owner>` narrows the scope and `--json` prints machine output.
 Exceptions recorded in `docs/exceptions.md` are reported as excepted, not failures. The audit is
 read-only, needs `gh` logged in as both `deathpie` and `simpsonm09`, and runs locally only.
