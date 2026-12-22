@@ -13,9 +13,8 @@ rules every homelab, machine and tooling repository follows. It contains documen
 
 - `just --list` shows the recipes.
 - `just check` runs the repository gate (format check).
-- `just core-drift` compares `standards/core.md` with the other four owner repositories. It needs
-  `gh` logged in as both `deathpie` and `simpsonm09`; run it before a standards change, not from
-  CI.
+- `just core-drift` compares `standards/core.md` with the other two personal owners. It needs `gh`
+  logged in; run it before a standards change, not from CI. The work-side copies are deliberately not checked; the homelab owner can ask for a one-time look.
 
 ## Rules
 
