@@ -22,4 +22,8 @@ fmt-check:
     bun fmt --check
 
 # Repository gate.
-check: fmt-check
+check: fmt-check test
+
+# Script tests.
+test:
+    bun test ./scripts/
