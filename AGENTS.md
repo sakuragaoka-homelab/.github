@@ -34,3 +34,4 @@ this owner's standard in `.github-private` and exits 1 on a gap. `just fleet-aud
 request CI wall time; `--owner <owner>` narrows the scope and `--json` prints machine output.
 Exceptions recorded in `docs/exceptions.md` are reported as excepted, not failures. The audit is
 read-only, needs `gh` logged in as both `deathpie` and `simpsonm09`, and runs locally only.
+It reads only `deathpie`, `awepeeps` and `sakuragaoka-homelab`; do not add a work owner.
