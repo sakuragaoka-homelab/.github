@@ -4,7 +4,7 @@
 default:
     @just --list
 
-# Compare standards/core.md with the other four owner .github repositories.
+# Compare standards/core.md with the other personal owners' copies. Work-side copies are not checked.
 core-drift:
     bun scripts/core-drift.ts
 
