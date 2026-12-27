@@ -3,7 +3,7 @@
 This repository holds the repository standard for the `sakuragaoka-homelab` organization: the
 rules every homelab, machine and tooling repository follows. It contains documentation only.
 
-- [standards/core.md](standards/core.md) is byte-identical in the five owner `.github`
+- [standards/core.md](standards/core.md) is byte-identical in the four owner `.github`
   repositories. Never edit it here alone.
 - `standards/owner.md` adds this owner's rules and profile choices. It describes the private
   machines, so it lives in `sakuragaoka-homelab/.github-private` and is not part of this repository.
