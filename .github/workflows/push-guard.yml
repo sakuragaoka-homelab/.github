@@ -120,7 +120,7 @@ jobs:
 
           body=$(printf "Direct push to \`main\` detected.\n\nPushed by: \`%s\`\nCommits without a merged pull request:\n\n" "$PUSHER")
           for sha in "${offenders[@]}"; do
-            body+=$(printf -- "- \`%s\`\n" "$sha")
+            body+="- \`$sha\`"$'\n'
           done
           body+=$'\nEvery change must reach `main` through a branch and a merged pull request. See `.github/standards/owner.md` in the standards repository.'
 
@@ -128,6 +128,9 @@ jobs:
             gh issue comment "$existing" --repo "$REPO" --body "$body" >/dev/null
             printf 'Updated issue #%s.\n' "$existing"
           else
+            # A repository without the label would refuse the issue.
+            gh label create direct-push --repo "$REPO" --color B60205 \
+              --description "A commit reached main without a pull request" --force >/dev/null
             gh issue create --repo "$REPO" --title "Direct push to main detected" \
               --label direct-push --body "$body" >/dev/null
             printf 'Opened a new direct-push issue.\n'
