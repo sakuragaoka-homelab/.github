@@ -1,0 +1,349 @@
+name: PR automerge
+
+# Reusable: each repository calls this file, pinned to a commit, from a
+# `pr-automerge.yml` with the job id `shared`, so the check names are
+# `shared / <job name>` and the gate below knows its own checks. The caller owns
+# the `workflow_run` and `pull_request_target` triggers and grants the permissions.
+
+# Free-plan workaround: private repositories cannot use native auto-merge or
+# branch protection, so this workflow merges Dependabot minor/patch PRs and PRs
+# labelled `automerge` once every other check on the head commit has passed.
+#
+# Dependabot majors are opened as normal pull requests but are never merged
+# unattended. `dependabot/fetch-metadata` classifies the update; a minor or
+# patch update gets the `automerge` label, a major update gets `major-update`
+# plus one review comment. The merge job refuses a `major-update` PR outright.
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: Runner for the jobs, as JSON.
+        type: string
+        default: '["self-hosted", "linux", "homelab"]'
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  # One run per event and pull request (per branch for push-triggered Checks); a
+  # newer one cancels the older. The event is in the group so that finished Checks
+  # never cancel the pull_request_target run that labels a Dependabot update.
+  group: pr-automerge-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  dependabot:
+    name: Evaluate Dependabot update type
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Hold major updates and arm minor or patch updates
+        shell: bash
+        env:
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          UPDATED_DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+        run: |
+          set -euo pipefail
+          say() { printf '%s\n' "$*"; }
+
+          # fetch-metadata's update-type is already the highest semver level in
+          # the pull request. Re-check every dependency so a group that contains
+          # any major update is still held if that roll-up ever changes.
+          major=$(jq -r \
+            '[.[] | select(.updateType == "version-update:semver-major")] | length' \
+            <<<"$UPDATED_DEPENDENCIES")
+
+          gh label create major-update -R "$REPO" \
+            --description "Dependabot major update; owner review required" \
+            --color B60205 --force >/dev/null
+
+          if [[ "$UPDATE_TYPE" == "version-update:semver-major" || "$major" -gt 0 ]]; then
+            gh api -X POST "repos/$REPO/issues/$PR_NUMBER/labels" \
+              -f labels[]=major-update >/dev/null
+            gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/automerge" \
+              >/dev/null 2>&1 || true
+
+            marker="<!-- dependabot-major-hold -->"
+            # Slurp with jq, not `gh api --slurp`: the homelab runner carries
+            # gh 2.45, which rejects that flag.
+            existing=$(gh api --paginate \
+              "repos/$REPO/issues/$PR_NUMBER/comments" \
+              | jq -s 'add | map(select(.body | contains("<!-- dependabot-major-hold -->"))) | length')
+            if [[ "$existing" -eq 0 ]]; then
+              gh pr comment "$PR_NUMBER" -R "$REPO" --body "$marker
+          This is a major Dependabot update, so it is **not** auto-merged. It needs owner review. Minor and patch updates still merge automatically once every check passes."
+            fi
+            say "Major update held for owner review; automerge not armed."
+            exit 0
+          fi
+
+          # An image update changes a running service, so a person merges and deploys it.
+          if [[ "$ECOSYSTEM" == *docker* ]]; then
+            say "Container image update held for a person; automerge not armed."
+            exit 0
+          fi
+
+          # Arm only when the whole update and every dependency in it is known to be
+          # minor or patch. Anything else could be a major, so it is held.
+          safe=$(jq -r --arg all "$UPDATE_TYPE" '
+            ["version-update:semver-minor", "version-update:semver-patch"] as $ok
+            | ($ok | index($all)) != null and length > 0
+              and all(.[]; .updateType as $type | ($ok | index($type)) != null)
+          ' <<<"$UPDATED_DEPENDENCIES")
+          if [[ "$safe" != "true" ]]; then
+            if ! gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/automerge" \
+              >/dev/null 2>&1; then
+              # Usually the label was not there. If it still is, fail the job.
+              left=$(gh api "repos/$REPO/issues/$PR_NUMBER/labels" \
+                --jq '.[].name | select(. == "automerge")')
+              [[ -z "$left" ]]
+            fi
+            say "Update type is unknown or not minor or patch; automerge not armed."
+            exit 0
+          fi
+
+          # Create the label first: a repository without it would fail the 422.
+          gh label create automerge -R "$REPO" \
+            --description "Merge automatically once every check passes" \
+            --color 0E8A16 --force >/dev/null
+          gh api -X POST "repos/$REPO/issues/$PR_NUMBER/labels" \
+            -f labels[]=automerge >/dev/null
+          # A `major-update` hold is not cleared here: a human may have set it,
+          # and a cancelled run between the two calls would leave it behind.
+          say "Minor or patch update; automerge armed."
+
+  automerge:
+    name: Evaluate automerge
+    needs: dependabot
+    # A skipped job needs no runner, so skip the events that cannot merge anything.
+    if: >-
+      always() && !cancelled() &&
+      (github.event.workflow_run.event == 'pull_request' ||
+      github.event.pull_request.user.login == 'dependabot[bot]' ||
+      contains(github.event.pull_request.labels.*.name, 'automerge'))
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # One merge evaluation per pull request across both events. The labelling job
+    # is not in this group, so this cannot cancel it.
+    concurrency:
+      group: pr-merge-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }}
+      cancel-in-progress: true
+    permissions:
+      actions: write # start the after-merge checks
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      MERGE_METHOD: squash
+      ALLOW_ZERO: "false"
+      EVENT_NAME: ${{ github.event_name }}
+      RUN_ID: ${{ github.run_id }}
+      WR_SHA: ${{ github.event.workflow_run.head_sha }}
+      WR_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Merge an eligible pull request once every other check passed
+        shell: bash
+        run: |
+          set -euo pipefail
+          say() { printf '%s\n' "$*"; }
+
+          sha=""
+          number=""
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            sha="${WR_SHA:-}"
+            number="${WR_PR:-}"
+            if [[ -z "$number" && -n "$sha" ]]; then
+              # A push-triggered checks run carries no pull request; resolve it from the SHA.
+              number=$(gh api "repos/$REPO/commits/$sha/pulls" \
+                --jq '[.[] | select(.state == "open")][0].number // empty')
+            fi
+          elif [[ "$EVENT_NAME" == "pull_request_target" ]]; then
+            number="${PR_NUMBER:-}"
+            sha="${PR_SHA:-}"
+          fi
+
+          if [[ -z "$number" || -z "$sha" ]]; then
+            say "No pull request is attached to this event; nothing to do."
+            exit 0
+          fi
+
+          # GitHub works out mergeability in the background and reports null just
+          # after the base moves, so read again. No later event would retry it.
+          # The checks are read after this wait.
+          for attempt in {1..10}; do
+            pull=$(gh api "repos/$REPO/pulls/$number")
+            if [[ $(jq -r '"\(.state) \(.mergeable)"' <<<"$pull") != "open null" || "$attempt" == 10 ]]; then
+              break
+            fi
+            sleep "${MERGEABLE_WAIT_SECONDS:-6}"
+          done
+          state=$(jq -r '.state' <<<"$pull")
+          draft=$(jq -r '.draft' <<<"$pull")
+          author=$(jq -r '.user.login' <<<"$pull")
+          head_sha=$(jq -r '.head.sha' <<<"$pull")
+          head_ref=$(jq -r '.head.ref' <<<"$pull")
+          head_repo=$(jq -r '.head.repo.full_name' <<<"$pull")
+          base_ref=$(jq -r '.base.ref' <<<"$pull")
+          labels=",$(jq -r '[.labels[].name] | join(",")' <<<"$pull"),"
+          mergeable=$(jq -r '.mergeable' <<<"$pull")
+          mergeable_state=$(jq -r '.mergeable_state // ""' <<<"$pull")
+
+          if [[ "$state" != "open" || "$draft" == "true" ]]; then
+            say "Pull request #$number is not open and ready for review."
+            exit 0
+          fi
+          if [[ "$head_sha" != "$sha" ]]; then
+            say "The head commit changed after this event; the next run re-evaluates it."
+            exit 0
+          fi
+
+          # A major Dependabot update is held even if someone labels it automerge.
+          if [[ "$labels" == *",major-update,"* ]]; then
+            say "Pull request #$number is a major update held for owner review."
+            exit 0
+          fi
+          # Dependabot minor/patch PRs receive this label from the metadata job;
+          # every other PR still needs the owner to apply it explicitly.
+          if [[ "$labels" != *",automerge,"* ]]; then
+            say "Pull request #$number by $author has no automerge label."
+            exit 0
+          fi
+
+          # Exclude this workflow's own check runs; they are never part of the gate.
+          # Slurp with jq, not `gh api --slurp`: the homelab runner carries
+          # gh 2.45, which rejects that flag.
+          checks=$(gh api --paginate \
+            "repos/$REPO/commits/$sha/check-runs?per_page=100&filter=latest" \
+            | jq -s '.')
+          read -r total pending failed <<<"$(jq -r --arg run "$RUN_ID" '
+            [.[] | .check_runs[]
+              | select((.name | ltrimstr("shared / ")) != "Evaluate automerge")
+              | select((.name | ltrimstr("shared / ")) != "Evaluate Dependabot update type")
+              | select((.html_url // "") | contains("/actions/runs/" + $run) | not)] as $runs
+            | (($runs | length) | tostring) + " "
+              + ([$runs[] | select(.status != "completed")] | length | tostring) + " "
+              + ([$runs[] | select(.status == "completed")
+                  | select(.conclusion as $value
+                      | ["success", "neutral", "skipped"] | index($value) | not)] | length | tostring)
+          ' <<<"$checks")"
+
+          status_state=$(gh api "repos/$REPO/commits/$sha/status" --jq '.state' 2>/dev/null || echo unknown)
+          status_total=$(gh api "repos/$REPO/commits/$sha/status" --jq '.total_count' 2>/dev/null || echo 0)
+
+          if [[ "$total" -eq 0 ]]; then
+            if [[ "$ALLOW_ZERO" != "true" ]]; then
+              say "No other check runs on $sha; treating the pull request as not ready."
+              exit 0
+            fi
+          fi
+          if [[ "$pending" -gt 0 ]]; then
+            say "Waiting for $pending check run(s) on $sha."
+            exit 0
+          fi
+          if [[ "$failed" -gt 0 ]]; then
+            say "Not merging: $failed check run(s) on $sha did not succeed."
+            exit 0
+          fi
+          if [[ "$status_total" -gt 0 && "$status_state" != "success" ]]; then
+            say "Not merging: commit statuses on $sha are $status_state."
+            exit 0
+          fi
+
+          # Finished Checks can get here before the labelling job has classified
+          # this head, while an `automerge` label from an older head is still on.
+          # So wait for that job, and read the labels it left.
+          if [[ "$author" == "dependabot[bot]" ]]; then
+            classified=$(jq -r '[.[] | .check_runs[]
+                | select((.name | ltrimstr("shared / ")) == "Evaluate Dependabot update type")]
+              | all(.status == "completed") and any(.conclusion == "success")' <<<"$checks")
+            if [[ "$classified" != "true" ]]; then
+              say "The update type of $sha is not classified yet; not merging."
+              exit 0
+            fi
+            labels=",$(gh api "repos/$REPO/issues/$number/labels" --jq '[.[].name] | join(",")'),"
+            if [[ "$labels" == *",major-update,"* || "$labels" != *",automerge,"* ]]; then
+              say "Pull request #$number is held for owner review."
+              exit 0
+            fi
+            # fetch-metadata classes the first commit only, so hold the pull request
+            # unless GitHub signed every commit for Dependabot, the head among them.
+            untouched=$(gh api --paginate "repos/$REPO/pulls/$number/commits?per_page=100" \
+              | jq -s --arg sha "$sha" 'add // [] | any(.sha == $sha) and all(
+                  .author.login == "dependabot[bot]" and .committer.login == "web-flow"
+                  and .commit.verification.verified == true)')
+            if [[ "$untouched" != "true" ]]; then
+              say "Pull request #$number has a commit that is not Dependabot's; held for a person."
+              exit 0
+            fi
+          fi
+
+          if [[ "$mergeable" != "true" ]]; then
+            if [[ "$mergeable_state" == "behind" ]]; then
+              if gh api -X PUT "repos/$REPO/pulls/$number/update-branch" \
+                -f expected_head_sha="$sha" >/dev/null 2>&1; then
+                say "Updated the branch; the next checks run re-evaluates it."
+              else
+                say "The branch is behind and could not be updated automatically."
+              fi
+            else
+              say "Pull request #$number is not mergeable ($mergeable_state); leaving it open."
+            fi
+            exit 0
+          fi
+
+          if ! response=$(gh api -X PUT "repos/$REPO/pulls/$number/merge" \
+              -f merge_method="$MERGE_METHOD" -f sha="$sha" 2>&1); then
+            if grep -qiE 'already merged|head branch was modified' <<<"$response"; then
+              say "Pull request #$number was already merged or moved; nothing left to do."
+              exit 0
+            fi
+            say "Merge failed: $response"
+            exit 1
+          fi
+          if [[ "$(jq -r '.merged // false' <<<"$response")" != "true" ]]; then
+            say "GitHub did not merge pull request #$number: $response"
+            exit 1
+          fi
+          say "Merged pull request #$number ($sha) with $MERGE_METHOD."
+
+          if [[ "$head_repo" == "$REPO" && "$head_ref" != "$base_ref" ]]; then
+            gh api -X DELETE "repos/$REPO/git/refs/heads/$head_ref" >/dev/null 2>&1 \
+              || say "Branch $head_ref was already removed."
+          fi
+
+          # A merge by this token starts no push run, so start the after-merge checks by
+          # hand in a repository whose checks.yml asks for them with a `push:` trigger.
+          if ! checks_yml=$(gh api "repos/$REPO/contents/.github/workflows/checks.yml?ref=$base_ref" \
+              -H "Accept: application/vnd.github.raw+json" 2>&1); then
+            # No checks.yml at all is fine; any other error must show.
+            grep -q 'HTTP 404' <<<"$checks_yml" || { say "$checks_yml"; exit 1; }
+            checks_yml=""
+          fi
+          if grep -qE '^  push:' <<<"$checks_yml"; then
+            gh workflow run checks.yml -R "$REPO" --ref "$base_ref"
+            say "Started the after-merge checks on $base_ref."
+          fi
