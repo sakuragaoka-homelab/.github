@@ -119,6 +119,7 @@ jobs:
           fi
 
           body=$(printf "Direct push to \`main\` detected.\n\nPushed by: \`%s\`\nCommits without a merged pull request:\n\n" "$PUSHER")
+          body+=$'\n\n' # command substitution drops the trailing newlines
           for sha in "${offenders[@]}"; do
             body+="- \`$sha\`"$'\n'
           done
