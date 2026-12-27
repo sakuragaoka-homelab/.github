@@ -4,7 +4,7 @@ Standards and shared defaults for sakuragaoka-homelab repositories.
 
 ## Standards
 
-- [standards/core.md](standards/core.md) — the shared core, identical in the five owner
+- [standards/core.md](standards/core.md) — the shared core, identical in the four owner
   `.github` repositories.
 - `standards/owner.md` — this owner's rules, plan limits, required checks and backlog. It describes
   the private machines, so it lives in the private
