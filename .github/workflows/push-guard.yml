@@ -1,0 +1,141 @@
+name: Direct push guard
+
+# Reusable: each repository calls this file, pinned to a commit, from its own
+# `guard-direct-push.yml`. The caller owns the `push` trigger and grants
+# `contents: read`, `pull-requests: read` and `issues: write`.
+
+# Free-plan workaround: no branch protection, so verify after the fact that
+# every commit pushed to main belongs to a merged pull request. Uses the API
+# only; it never checks out or runs the pushed code. GitHub's commit-to-pull
+# request association is not always visible when the push event fires, so the
+# lookup is retried with backoff for about two minutes before a commit is
+# called unassociated. If the verification itself cannot run, the job fails
+# instead of assuming the push was fine.
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: Runner for the job, as JSON.
+        type: string
+        default: '["self-hosted", "linux", "homelab"]'
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  guard:
+    name: Verify main commits came from merged pull requests
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 10
+    steps:
+      - name: Check pushed commits
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          PUSHER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          zero=0000000000000000000000000000000000000000
+
+          if [[ "$BEFORE" == "$zero" ]]; then
+            commits=("$AFTER")
+          else
+            if ! compare=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.commits[].sha'); then
+              printf '::error::Could not list the commits in this push; refusing to report success.\n'
+              exit 1
+            fi
+            mapfile -t commits < <(grep -E '^[0-9a-f]{40}$' <<<"$compare" || true)
+          fi
+
+          if [[ "${#commits[@]}" -eq 0 ]]; then
+            printf 'No commits to check.\n'
+            exit 0
+          fi
+
+          # Retry a commit lookup while it has no merged pull request. The
+          # delays total about two minutes; they are only spent when the
+          # association is missing, which is exactly the lag this guards.
+          merged_for() {
+            local sha=$1 delay json merged
+            for delay in 0 10 20 30 30 30; do
+              if [[ "$delay" -gt 0 ]]; then sleep "$delay"; fi
+              if ! json=$(gh api "repos/$REPO/commits/$sha/pulls" 2>/dev/null); then
+                continue
+              fi
+              merged=$(jq '[.[] | select(.merged_at != null)] | length' <<<"$json" 2>/dev/null || true)
+              if [[ "$merged" =~ ^[0-9]+$ && "$merged" -gt 0 ]]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          # A lookup that errors on every attempt is unverified, not clean and
+          # not an offence; the job fails closed without filing an issue.
+          lookup_errors=0
+          offenders=()
+          for sha in "${commits[@]}"; do
+            if merged_for "$sha"; then
+              continue
+            fi
+            if gh api "repos/$REPO/commits/$sha/pulls" >/dev/null 2>&1; then
+              offenders+=("$sha")
+            else
+              lookup_errors=$((lookup_errors + 1))
+            fi
+          done
+
+          if [[ "$lookup_errors" -gt 0 ]]; then
+            printf '::error::Could not verify %s commit(s) against pull requests; refusing to report success.\n' "$lookup_errors"
+            exit 1
+          fi
+
+          existing=$(gh api "repos/$REPO/issues?state=open&labels=direct-push" \
+            --jq '.[0].number // empty' 2>/dev/null || true)
+
+          if [[ "${#offenders[@]}" -eq 0 ]]; then
+            printf 'All %s commit(s) belong to merged pull requests.\n' "${#commits[@]}"
+            if [[ -n "$existing" ]]; then
+              # Close the guard's own issue only when every commit it flagged
+              # is now part of a merged pull request.
+              body=$(gh api "repos/$REPO/issues/$existing" --jq '.body' 2>/dev/null || true)
+              mapfile -t flagged < <(grep -oE '\b[0-9a-f]{40}\b' <<<"$body" | sort -u || true)
+              all_merged=1
+              for sha in "${flagged[@]}"; do
+                if ! merged_for "$sha"; then all_merged=0; fi
+              done
+              if [[ "$all_merged" -eq 1 ]]; then
+                gh issue comment "$existing" --repo "$REPO" --body "Every commit previously flagged here now belongs to a merged pull request. Closing as resolved." >/dev/null
+                gh issue close "$existing" --repo "$REPO" >/dev/null
+                printf 'Closed issue #%s; all flagged commits are merged.\n' "$existing"
+              fi
+            fi
+            exit 0
+          fi
+
+          body=$(printf "Direct push to \`main\` detected.\n\nPushed by: \`%s\`\nCommits without a merged pull request:\n\n" "$PUSHER")
+          body+=$'\n\n' # command substitution drops the trailing newlines
+          for sha in "${offenders[@]}"; do
+            body+="- \`$sha\`"$'\n'
+          done
+          body+=$'\nEvery change must reach `main` through a branch and a merged pull request. See `.github/standards/owner.md` in the standards repository.'
+
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --repo "$REPO" --body "$body" >/dev/null
+            printf 'Updated issue #%s.\n' "$existing"
+          else
+            # A repository without the label would refuse the issue.
+            gh label create direct-push --repo "$REPO" --color B60205 \
+              --description "A commit reached main without a pull request" --force >/dev/null
+            gh issue create --repo "$REPO" --title "Direct push to main detected" \
+              --label direct-push --body "$body" >/dev/null
+            printf 'Opened a new direct-push issue.\n'
+          fi
+
+          printf '::error::Direct push to main: %s\n' "${offenders[*]}"
+          exit 1
