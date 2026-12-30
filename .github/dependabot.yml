@@ -1,0 +1,21 @@
+# Dependabot keeps the pinned workflow actions current: weekly, grouped, after
+# a seven-day cooldown. Nothing merges by itself here, because this repository
+# has no required checks. A person merges each update.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(actions)"
